@@ -12,6 +12,7 @@
 #include <SDL_events.h>
 #include <SDL_gamecontroller.h>
 #include <SDL_version.h>
+#include "windows_joystick_profiles.h"
 #endif
 
 namespace rr::platform {
@@ -116,6 +117,20 @@ struct WindowHost50DQ::State {
     std::array<std::uint8_t, windowScancodeCount50DQ> down{};
     std::weak_ptr<OriginalSourcePadHostLease50LA> sourcePadLease;
     bool controllersEnabled=false;
+#if defined(_WIN32)
+    JoystickProfiles joystickProfiles;
+    decltype(&SDL_JoystickGetDeviceGUID) deviceGuid=nullptr;
+    decltype(&SDL_JoystickGetGUIDString) guidString=nullptr;
+    decltype(&SDL_GameControllerAddMapping) addMapping=nullptr;
+    decltype(&SDL_GameControllerNameForIndex) controllerNameAt=nullptr;
+    int joystickDeadZone[2]{};
+    const JoystickProfiles::Profile* joystickProfile(Int device)const noexcept {
+        if(joystickProfiles.devices.empty())return nullptr;
+        char guid[33]{};guidString(deviceGuid(device),guid,sizeof(guid));
+        const auto it=joystickProfiles.devices.find(guid);
+        return it==joystickProfiles.devices.end()?nullptr:&it->second;
+    }
+#endif
     SdlGameController* controllers[2]{};
     Int controllerIds[2]={-1,-1};
     bool controllerRumbling[2]{};
@@ -190,6 +205,15 @@ struct WindowHost50DQ::State {
             RR_SDL50DQ_CONTROLLER(attachVirtual,"SDL_JoystickAttachVirtual");
             RR_SDL50DQ_CONTROLLER(detachVirtual,"SDL_JoystickDetachVirtual");
         }
+#if defined(_WIN32)
+        try {joystickProfiles.load();}catch(const std::exception&){joystickProfiles.devices.clear();}
+        if(!joystickProfiles.devices.empty()){
+            RR_SDL50DQ_CONTROLLER(deviceGuid,"SDL_JoystickGetDeviceGUID");
+            RR_SDL50DQ_CONTROLLER(guidString,"SDL_JoystickGetGUIDString");
+            RR_SDL50DQ_CONTROLLER(addMapping,"SDL_GameControllerAddMapping");
+            RR_SDL50DQ_CONTROLLER(controllerNameAt,"SDL_GameControllerNameForIndex");
+        }
+#endif
         RR_SDL50DQ_CONTROLLER(numJoysticks,"SDL_NumJoysticks");
         RR_SDL50DQ_CONTROLLER(isGameController,"SDL_IsGameController");
         RR_SDL50DQ_CONTROLLER(deviceInstanceId,"SDL_JoystickGetDeviceInstanceID");
@@ -223,21 +247,56 @@ struct WindowHost50DQ::State {
         }
         const auto count=numJoysticks();
         if(count<0)return fail(d,WindowHostError50DQ::ControllerFailure,"SDL_NumJoysticks",getError());
-        for(Int device=0;device<count;++device){
-            unsigned slot=0;while(slot<2&&controllers[slot])++slot;if(slot==2)break;
-            if(!isGameController(device)){complete=false;continue;} // Unknown layouts cannot establish absence.
-            const auto id=deviceInstanceId(device);if(id<0){complete=false;continue;} // Enumeration raced removal.
-            if(controllerIds[0]==id||controllerIds[1]==id)continue;
-            auto* opened=openController(device);
-            if(!opened){++input.controllerOpenFailures;complete=false;continue;}
-            auto* joystick=controllerJoystick(opened);
-            if(!controllerAttached(opened)||!joystick||joystickInstanceId(joystick)!=id){complete=false;closeController(opened);continue;}
-            controllers[slot]=opened;controllerIds[slot]=id;
-        }
+        enum class PortScan { preferredJoystick, gamepads, otherJoysticks };
+        const auto scan=[&]([[maybe_unused]] PortScan pass){
+            for(Int device=0;device<count;++device){
+                unsigned slot=0;while(slot<2&&controllers[slot])++slot;if(slot==2)break;
+                const auto id=deviceInstanceId(device);if(id<0){complete=false;continue;}
+                if(controllerIds[0]==id||controllerIds[1]==id)continue;
+                bool mapped=isGameController(device)!=0;
+#if defined(_WIN32)
+                const JoystickProfiles::Profile* profile=nullptr;
+                if(!joystickProfiles.devices.empty()){
+                    profile=joystickProfile(device);
+                    const char* name=mapped&&profile?controllerNameAt(device):nullptr;
+                    const bool custom=profile&&(!mapped||(name&&std::strcmp(name,"Racer Revenge joystick")==0));
+                    const bool preferred=custom&&profile->mapping.compare(0,32,joystickProfiles.first)==0;
+                    if(pass==PortScan::preferredJoystick&&(!preferred||slot!=0))continue;
+                    if(pass==PortScan::gamepads&&custom)continue;
+                    if(pass==PortScan::otherJoysticks&&!custom)continue;
+                    if(custom&&!mapped)mapped=addMapping(profile->mapping.c_str())>=0&&isGameController(device);
+                }
+#endif
+                if(!mapped){complete=false;continue;}
+                auto* opened=openController(device);
+                if(!opened){++input.controllerOpenFailures;complete=false;continue;}
+                auto* joystick=controllerJoystick(opened);
+                if(!controllerAttached(opened)||!joystick||joystickInstanceId(joystick)!=id){complete=false;closeController(opened);continue;}
+#if defined(_WIN32)
+                joystickDeadZone[slot]=pass!=PortScan::gamepads&&profile?32767*profile->deadZone/100:0;
+#endif
+                controllers[slot]=opened;controllerIds[slot]=id;
+            }
+        };
+#if defined(_WIN32)
+        if(!controllers[0]&&!joystickProfiles.first.empty()&&!joystickProfiles.devices.empty())scan(PortScan::preferredJoystick);
+#endif
+        scan(PortScan::gamepads);
+#if defined(_WIN32)
+        // Preserve normal gamepad ordering. A configured joystick takes an
+        // available port; an already connected player never changes slots.
+        if(!joystickProfiles.devices.empty())scan(PortScan::otherJoysticks);
+#endif
         for(unsigned slot=0;slot<2;++slot){
             auto* controller=controllers[slot];if(!controller)continue;
             auto& snapshot=input.controllers[slot];
             for(Int axis=0;axis<6;++axis)snapshot.axes[static_cast<unsigned>(axis)]=controllerAxis(controller,axis);
+#if defined(_WIN32)
+            if(joystickDeadZone[slot]){
+                for(auto& axis:snapshot.axes)
+                    if(std::abs(static_cast<int>(axis))<=joystickDeadZone[slot])axis=0;
+            }
+#endif
             for(Int button=0;button<15;++button)snapshot.buttons[static_cast<unsigned>(button)]=controllerButton(controller,button);
             // Disconnect during a read clears this slot, never publishes partial
             // input, and leaves overall second-slot presence unknown for this poll.

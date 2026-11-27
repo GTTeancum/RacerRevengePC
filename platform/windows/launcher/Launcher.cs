@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -207,6 +207,13 @@ sealed class LauncherForm:Form {
             using(var editor=new PadEditor(s.Controllers,Math.Max(0,p1.SelectedIndex-1),Math.Max(0,p2.SelectedIndex-1))){
                 if(editor.ShowDialog(this)==DialogResult.OK)s.Controllers=editor.Draft;
             }
+        }));
+        editors.Controls.Add(ActionButton("USB joystick…",(sender,e)=>{
+            try{
+                using(var editor=new JoystickEditor(installed,s.Joysticks,s.FirstJoystick,id=>Settings.ReadJoystick(installed,id))){
+                    if(editor.ShowDialog(this)==DialogResult.OK){s.Joysticks=editor.Draft;s.FirstJoystick=editor.FirstJoystick;}
+                }
+            }catch(Exception err){ShowError(err);}
         }));Add(editors);
         section=video;
         var max=new Switch{Text="Start maximized",Checked=s.Maximized};Add(max);

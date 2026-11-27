@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -10,9 +11,15 @@ sealed class Settings {
     static extern bool WritePrivateProfileString(string section,string key,string value,string file);
     public int Width=1280, Height=896, P1=-1, P2=-1;
     public bool Maximized=true,Widescreen=true,Fxaa=true;
-    public string Device="Auto";
+    public string Device="Auto",FirstJoystick="";
     public KeyboardLayout Keyboard=new KeyboardLayout();
     public PadProfiles Controllers=new PadProfiles();
+    public Dictionary<string,string> Joysticks=new Dictionary<string,string>();
+    internal static string ReadJoystick(string dir,string id){
+        var result=new StringBuilder(2048);
+        GetPrivateProfileString("Joysticks",id,"",result,result.Capacity,Ini(dir));
+        return result.ToString();
+    }
     static string Get(string file,string section,string key,string fallback){
         var result=new StringBuilder(256);
         GetPrivateProfileString(section,key,fallback,result,result.Capacity,file);
@@ -32,6 +39,7 @@ sealed class Settings {
         s.Fxaa=Num(f,"Video","FXAA",1,0,1)==1;
         s.P1=Num(f,"Controls","Player1Preset",-1,-1,7);
         s.P2=Num(f,"Controls","Player2Preset",-1,-1,7);
+        s.FirstJoystick=Get(f,"Controls","Player1Joystick","");
         string device=Get(f,"Controls","Device","Auto");
         if(device.Equals("keyboard",StringComparison.OrdinalIgnoreCase))s.Device="Keyboard";
         if(device.Equals("controller",StringComparison.OrdinalIgnoreCase))s.Device="Controller";
@@ -51,6 +59,8 @@ sealed class Settings {
             put("Controls","Device",Device);put("Controls","Player1Preset",P1.ToString());put("Controls","Player2Preset",P2.ToString());
             Keyboard.Write(put);
             Controllers.Write(put);
+            if(Joysticks.Count>0)put("Controls","Player1Joystick",String.IsNullOrEmpty(FirstJoystick)?null:FirstJoystick);
+            foreach(var entry in Joysticks)put("Joysticks",entry.Key,entry.Value);
             if(File.Exists(f))File.Replace(tmp,f,null);else File.Move(tmp,f);
         }finally{if(File.Exists(tmp))File.Delete(tmp);}
     }

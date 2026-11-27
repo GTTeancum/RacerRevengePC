@@ -41,6 +41,8 @@ The Mos Espa screenshots above were captured on November 24, 2026, from developm
 
 In development build **cr-181**, choose a player and a preset under **Controller bindings** to change which physical button, trigger, or stick axis performs a race action. For example, Player 1 can use the left trigger for throttle while Player 2 uses the right bumper. The original in-game prompts still show the PS2 layout. **Keyboard bindings** has separate layouts for Standard driving and Twin engine driving.
 
+**USB joysticks and split throttles (development build).** Open **USB joystick…** in the launcher, select your device, and use **Listen** to bind each control. For two engine levers, start both at idle, bind **Left engine lever** and **Right engine lever** one at a time, and choose a **Twin engine** scheme for that player. Bind Cross, Triangle, Start, and D-pad directions for the menus. Click **Use bindings**, then **Save settings**. A split throttle must expose both levers as independent axes on one USB device. Each configured device uses one available player slot. Existing gamepads get first choice of slots at startup unless you check **Use for Player 1 at startup** on a joystick.
+
 | Keyboard bindings | Controller bindings |
 | --- | --- |
 | [![Standard keyboard layout waiting for a new throttle key](docs/screenshots/launcher-keyboard.png)](docs/screenshots/launcher-keyboard.png) | [![Controller editor with throttle assigned to the left trigger and steering to the right stick](docs/screenshots/launcher-controller.png)](docs/screenshots/launcher-controller.png) |
