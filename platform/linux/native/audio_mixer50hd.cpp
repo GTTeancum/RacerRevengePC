@@ -957,18 +957,20 @@ bool AudioMixer50HD::mixStereo16(std::int16_t* output, std::size_t frames) noexc
         !nativeSceneSampleVoiceCurrent(i)&&!nativeWattoSourceVoiceCurrent(i)&&
         !(nativeRaceIntroClaimed(i)&&nativeRaceIntroRenderCurrent_&&
           nativeRaceIntroRenderCurrent_(nativeRaceIntroTransport_,i)))return false;
+    // Playback controls are fixed during this mix call. Voices can finish
+    // inside the block, so keep the active check and the original sum order.
+    std::array<std::size_t,audioMaximumVoices50HD> playing;
+    std::size_t playingCount=0;
+    for(std::size_t i=0;i<count_;++i)
+        if(voices_[i].active&&!groupPaused50IC_[i]&&voices_[i].pitch!=0.f)
+            playing[playingCount++]=i;
     for (std::size_t f = 0; f < frames; ++f) {
         double left = 0.0, right = 0.0;
         std::array<double,2> wetLeft{},wetRight{};
-        for (std::size_t i = 0; i < count_; ++i) {
+        for (std::size_t n = 0; n < playingCount; ++n) {
+            const auto i = playing[n];
             auto& voice = voices_[i];
             if (!voice.active) continue;
-            // Original group pause is distinct from volume ducking: preserve
-            // cursor, loop boundary, active token and pitch while output is silent.
-            if (groupPaused50IC_[i]) continue;
-            // Zero-rate native source-volume policy: do not sample, advance,
-            // retire, or replace the token; later positive controls resume.
-            if (voice.pitch==0.f) continue;
             const auto& clip = voice.clip;
             const std::uint64_t loopStart = clip.loopEnd ? clip.loopStart : 0;
             const std::uint64_t loopEnd = clip.loopEnd ? clip.loopEnd : clip.frames;

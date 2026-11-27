@@ -278,6 +278,9 @@ void observeFrameBoundary50AU(FrameHitch50DU::Clock::time_point now,std::uint64_
 } // namespace
 
 void Context::run() {
+ // Each bank retains bounds for this race's immutable player meshes.
+ static std::array<std::array<rr::game::VehicleDrawSkin50CM,rr::game::maxVehicleDrawComponents50CM>,2> playerSkins50LA;
+ for(auto& bank:playerSkins50LA)for(auto& skin:bank)skin.localBoundsReady=false;
  // Common rewrite (I4): the one lighting owner of this race's track (roles.lights,
  // 05.13 prepareLights), the same owner on every course.
  require50DU(bool(track.roles.lights),"common track lighting owner (roles.lights, 05.13) absent");
@@ -3024,7 +3027,6 @@ void Context::run() {
      // keeps reading the other bank. Local bounds are rebuilt every frame
      // (one cheap pass), so no record outlives a model change. A destroyed
      // player keeps the CPU path, whose collapse below hides the model.
-     static std::array<std::array<rr::game::VehicleDrawSkin50CM,rr::game::maxVehicleDrawComponents50CM>,2> playerSkins50LA;
      // 227370/227A40 hide the lost side's engines (28C6E0 on 1BC+1C4 or
      // 1B8+1C0 = components 1+3 or 2+4); their geometry is collapsed below,
      // which needs CPU vertices, so those components leave the GPU skin path.
@@ -3033,7 +3035,6 @@ void Context::run() {
      const std::uint32_t playerSkinMask=rr::game::nativeRacerDestroyed50PD(0)?0u:(renderer.racerGpuSkinMask50LA(0)&~limpHidden);
      for(std::uint32_t c=0;c<drawInput.componentCount&&c<rr::game::maxVehicleDrawComponents50CM;++c){
       auto& skin=playerSkins50LA[bank&1u][c];
-      skin.localBoundsReady=false;
       drawInput.staging[c].skin=(playerSkinMask>>c)&1u?&skin:nullptr;
      }
      // Diagnostic-only GPU/CPU vertex comparison every N rendered frames.
@@ -3523,24 +3524,29 @@ void Context::run() {
       }
      }
     }
-    const auto preparePlayerHud=[&](unsigned hudView){
-    auto& meters=renderFrame.damageMeters;
-    meters.count=0;
-    if(raceEnabled&&sourceCameraSession&&sourceCameraSession->nativeHudVisible()&&!replayHud50PD){
-     for(std::size_t slot=0;slot<racerBank.count();++slot){
+    // Read meters while the draw pass already has each racer's state loaded.
+    platform::OpponentDamageMeters meterBySlot{};
+    const bool showMeters=raceEnabled&&sourceCameraSession&&sourceCameraSession->nativeHudVisible()&&!replayHud50PD;
+    const auto captureMeter=[&](std::size_t slot){
+     auto& meter=meterBySlot.racers.at(slot);
+     // 228724 publishes this scene translation as racer+CA0.
+     const auto node=static_cast<unsigned>(x.bindings.animation.bodyScene288);
+     std::copy_n(s.nodes[node].localC0.v+12,3,meter.position.begin());
+     meter.damage=std::max({s.fields.damage7D0,s.fields.damage7D4,s.fields.damage7DC});
+     meter.finished=(s.fields.impactFlagsCD8&1u)!=0;
+     meter.repairing=(s.bodies.main.controls.player.flagsB9C&2u)!=0;
+    };
+    if(showMeters&&racerBank.active(0)&&!rr::game::nativeRacerDestroyed50PD(0))captureMeter(0);
+    const auto publishMeters=[&](unsigned hudView){
+     auto& meters=renderFrame.damageMeters;
+     meters.count=0;
+     if(showMeters)for(std::size_t slot=0;slot<racerBank.count();++slot){
       if((slot<originalAiHumanCount&&slot==hudView)||!racerBank.active(slot)||
          rr::game::nativeRacerDestroyed50PD(slot))continue;
-      racerBank.visit(slot,[&](){
-       auto& meter=meters.racers.at(meters.count++);
-       // 228724 publishes this scene translation as racer+CA0.
-       const auto node=static_cast<unsigned>(x.bindings.animation.bodyScene288);
-       std::copy_n(s.nodes[node].localC0.v+12,3,meter.position.begin());
-       meter.damage=std::max({s.fields.damage7D0,s.fields.damage7D4,s.fields.damage7DC});
-       meter.finished=(s.fields.impactFlagsCD8&1u)!=0;
-       meter.repairing=(s.bodies.main.controls.player.flagsB9C&2u)!=0;
-      });
+      meters.racers.at(meters.count++)=meterBySlot.racers.at(slot);
      }
-    }
+    };
+    const auto preparePlayerHud=[&](unsigned hudView){
     if(sourceSpeedBoostRendering&&sourceCameraSession&&!replayHud50PD){
      OriginalSpeedBoostNativeFrame50LA speedFrame;
      original_speed_boost_adapter50LA::Owner::Diagnostic adapterDiagnostic;
@@ -3705,6 +3711,7 @@ void Context::run() {
       // Submit every original pod, including its cables/flames/shadow casters.
       if(race.racers[racer].finished)++nextRacePresentation.submittedFinishedOpponents;
       const auto prepareActiveOpponent=[&](){
+       if(showMeters)captureMeter(racer);
        VehicleDrawBatchDiagnostic50CO opponentDiagnostic{};
        gcLighting::DrawLease lightLease;
        if(nativeSelectedLights)beginNativeLightDraw(static_cast<std::uint32_t>(racer),lightLease);
@@ -4021,6 +4028,7 @@ void Context::run() {
      renderCost50CR.prepMs+=RenderCost50CR::ms(frameHitch50DU.render,submitStart);
      const auto* secondCore=sourceCameraSession?sourceCameraSession->secondPublishedView():nullptr;
      if(secondCore&&sourceBlurFrame.hasSecondView)renderFrame.splitPass=1;
+     publishMeters(0);
      submitted=renderer.submit(next,renderFrame,rendererDiagnostic);
      if(submitted&&renderFrame.splitPass==1){
       const auto* secondViewport=sourceCameraSession->hudViewport(1);
@@ -4052,6 +4060,7 @@ void Context::run() {
        }
       }
       preparePlayerHud(1);
+      publishMeters(1);
       renderFrame.splitPass=2;
       submitted=renderer.submit(next,renderFrame,rendererDiagnostic);
      }

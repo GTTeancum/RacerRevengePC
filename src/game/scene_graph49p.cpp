@@ -2,6 +2,9 @@
 #include <cfenv>
 #include <cmath>
 #include <cstring>
+#if defined(_M_X64)
+#include "matrix_product_x64.h"
+#endif
 
 namespace rr::game {
 namespace {
@@ -76,6 +79,9 @@ struct Math {
 };
 bool product(const BodyMatrix48G& local, const BodyMatrix48G& parent,
              BodyMatrix48G& result) noexcept {
+#if defined(_M_X64)
+    return detail::matrixProductFinite(local, parent, result);
+#else
     for (unsigned lane = 0; lane < 16; ++lane)
         if (!std::isfinite(local.v[lane]) || !std::isfinite(parent.v[lane])) return false;
     Math math;
@@ -93,11 +99,30 @@ bool product(const BodyMatrix48G& local, const BodyMatrix48G& parent,
         }
     }
     return math.valid;
+#endif
 }
 }
 
 bool validateSceneGraph49P(const SceneGraph49P& graph) noexcept {
     if (graph.count > maxSceneNodes49P || (graph.count != 0 && graph.nodes == nullptr)) return false;
+    // Animation changes matrices and flags many times per frame, while the
+    // three forest links generally stay fixed. Compare every link before
+    // reusing a validation, even if an allocator has reused a graph address.
+    struct Links { Index parent, child, sibling; };
+    struct ValidForest { std::uint32_t count; Links links[maxSceneNodes49P]; };
+    static thread_local ValidForest recent[32]{};
+    const auto address = reinterpret_cast<std::uintptr_t>(graph.nodes);
+    auto& saved = recent[((address >> 4) ^ (address >> 12)) % 32];
+    if (saved.count == graph.count) {
+        std::uint32_t i = 0;
+        for (; i < graph.count; ++i) {
+            const auto& node = graph.nodes[i];
+            const auto& links = saved.links[i];
+            if (node.parent180 != links.parent || node.firstChild184 != links.child ||
+                node.nextSibling188 != links.sibling) break;
+        }
+        if (i == graph.count) return true;
+    }
     for (std::uint32_t i = 0; i < graph.count; ++i) {
         const auto& node = graph.nodes[i];
         if (!validLink(node.parent180, graph.count) ||
@@ -123,6 +148,11 @@ bool validateSceneGraph49P(const SceneGraph49P& graph) noexcept {
             if (++depth >= graph.count) return false;
             parent = at(graph, parent).parent180;
         }
+    }
+    saved.count = graph.count;
+    for (std::uint32_t i = 0; i < graph.count; ++i) {
+        const auto& node = graph.nodes[i];
+        saved.links[i] = {node.parent180, node.firstChild184, node.nextSibling188};
     }
     return true;
 }

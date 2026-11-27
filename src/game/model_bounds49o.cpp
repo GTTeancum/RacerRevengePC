@@ -2,6 +2,9 @@
 #include <cfenv>
 #include <cmath>
 #include <cstring>
+#if defined(_M_X64)
+#include "matrix_product_x64.h"
+#endif
 
 namespace rr::game {
 namespace {
@@ -20,8 +23,12 @@ struct Math {
     }
     BodyMatrix48G product(const BodyMatrix48G& a,const BodyMatrix48G& b) noexcept {
         BodyMatrix48G o{};
+#if defined(_M_X64)
+        if(!detail::matrixProductFinite(a,b,o))valid=false;
+#else
         for(unsigned r=0;r<4;++r)for(unsigned j=0;j<4;++j)
             o.v[r*4+j]=add(add(add(mul(b.v[j],a.v[r*4]),mul(b.v[4+j],a.v[r*4+1])),mul(b.v[8+j],a.v[r*4+2])),mul(b.v[12+j],a.v[r*4+3]));
+#endif
         return o;
     }
     Vector3_48C direction(const Vector3_48C& p,const BodyMatrix48G& m) noexcept {
@@ -32,12 +39,12 @@ struct Math {
     Vector3_48C point(const Vector3_48C& p,const BodyMatrix48G& m) noexcept {
         auto o=direction(p,m);for(unsigned j=0;j<3;++j)o.v[j]=add(o.v[j],m.v[12+j]);return o;
     }
-    Vector3_48C toRoot(Vector3_48C p,const BodyMatrix48G& sourceRoot,bool point) noexcept {
-        //28DC68..28DC78 (and each following inverse helper) clears vf30,
-        //then VADDs +0 to every root row before transpose/subtraction.
-        //This canonicalizes -0 under the admitted nearest rounding mode.
-        BodyMatrix48G root=sourceRoot;
+    BodyMatrix48G inverseHelperRoot(BodyMatrix48G root) noexcept {
+        // The 28DC68 inverse helpers add +0 before transposing the same root.
         for(float& lane:root.v)lane=add(lane,0.0f);
+        return root;
+    }
+    Vector3_48C toRoot(Vector3_48C p,const BodyMatrix48G& root,bool point) noexcept {
         if(point)for(unsigned j=0;j<3;++j)p.v[j]=sub(p.v[j],root.v[12+j]);
         Vector3_48C o{};
         for(unsigned j=0;j<3;++j)o.v[j]=add(add(mul(root.v[4*j],p.v[0]),mul(root.v[4*j+1],p.v[1])),mul(root.v[4*j+2],p.v[2]));
@@ -81,14 +88,15 @@ bool computeBounds(const ModelBoundsNode49O* nodes,std::size_t count,
         for(std::size_t i=1;i<count;++i)if(nodes[i].parent<0)return false;
     }
     Math m;ModelBoundsResult49O o{};o.minimum[3]=o.maximum[3]=o.center160[3]=o.halfExtent170[3]=1;
+    const auto inverseRoot=m.inverseHelperRoot(context.rootWorld100);
     if(context.rootSceneFlags190&4u)merge(m,o,context.rootCenter140,context.rootHalfExtent150);
     for(std::size_t i=0;i<count;++i){const auto& n=nodes[i];
         if(directRoot&&i==0)workspace.world[i]=context.rootWorld100;
         else workspace.world[i]=m.product(n.local,n.parent<0?context.rootWorld100:workspace.world[n.parent]);
         if(!(n.sceneFlags190&4u))continue;
-        const auto center=m.toRoot(m.point(n.center140,workspace.world[i]),context.rootWorld100,true);
+        const auto center=m.toRoot(m.point(n.center140,workspace.world[i]),inverseRoot,true);
         Vector3_48C axes[3]{},extent{};
-        for(unsigned axis=0;axis<3;++axis){Vector3_48C v{};v.v[axis]=n.halfExtent150.v[axis];axes[axis]=m.toRoot(m.direction(v,workspace.world[i]),context.rootWorld100,false);}
+        for(unsigned axis=0;axis<3;++axis){Vector3_48C v{};v.v[axis]=n.halfExtent150.v[axis];axes[axis]=m.toRoot(m.direction(v,workspace.world[i]),inverseRoot,false);}
         for(unsigned j=0;j<3;++j)extent.v[j]=m.add(std::fabs(axes[2].v[j]),m.add(std::fabs(axes[0].v[j]),std::fabs(axes[1].v[j])));
         merge(m,o,center,extent);
     }
@@ -136,9 +144,10 @@ bool mergeLocalBounds28DAF0(const SourceLocalBoundsProjection49O& input,const Bo
     for(float lane:root.v)if(!std::isfinite(lane))return false;
     Math m;ModelBoundsResult49O o{};o.seeded=output.seeded;
     std::memcpy(o.minimum,output.minimum,16);std::memcpy(o.maximum,output.maximum,16);
-    const auto center=m.toRoot(input.centerWorld,root,true);
+    const auto inverseRoot=m.inverseHelperRoot(root);
+    const auto center=m.toRoot(input.centerWorld,inverseRoot,true);
     Vector3_48C axes[3]{},extent{};
-    for(unsigned axis=0;axis<3;++axis)axes[axis]=m.toRoot(input.axesWorld[axis],root,false);
+    for(unsigned axis=0;axis<3;++axis)axes[axis]=m.toRoot(input.axesWorld[axis],inverseRoot,false);
     for(unsigned j=0;j<3;++j)extent.v[j]=m.add(std::fabs(axes[2].v[j]),m.add(std::fabs(axes[0].v[j]),std::fabs(axes[1].v[j])));
     merge(m,o,center,extent);if(!m.valid)return false;
     std::memcpy(output.minimum,o.minimum,16);std::memcpy(output.maximum,o.maximum,16);output.seeded=o.seeded;return true;
