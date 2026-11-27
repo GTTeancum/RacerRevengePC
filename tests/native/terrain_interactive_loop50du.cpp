@@ -333,6 +333,12 @@ void Context::run() {
    common_race_start50CR::Request request{};
    request.reason=common_race_start50CR::Reason::restart;request.a1=a1;request.caller=caller;
    request.mode11258=raceEnd.launch().subtype11258;
+   // Pause owns the transport until its menu closes. The restart camera
+   // requests its intro song synchronously during 1AC8E0.
+   if(audioEnabled){
+    liveAudio->pause(false);
+    if(mode1Enabled||dynamicContactEnabled)raceMusic->pause(false);
+   }
    ok=originalMainApplication.restartConsumedRace1AC8E0(*owned,request,raceStartHooks,receipt);
   }
   std::cerr<<"race_restart_in_place site="<<site<<" caller="<<std::hex<<caller<<std::dec<<" a1="<<a1
@@ -1591,7 +1597,8 @@ void Context::run() {
      if(counted.closed){composePacket(false,input);sampleController();}
      if(counted.row==CountedRow::restart){
       // 1BD934: the Pause owner already ran 1BE830; 1BD990 1AC8E0(race,1).
-      restartInPlace1AC8E0(common_race_start50CR::callerPauseRestart1BD934,1u,"pause_row1_original");
+      require50DU(restartInPlace1AC8E0(common_race_start50CR::callerPauseRestart1BD934,1u,"pause_row1_original"),
+          "in-place race restart failed");
       forceSceneRender=true;continue;
      }
      if(counted.row==CountedRow::main||counted.row==CountedRow::course||counted.row==CountedRow::record){
@@ -1676,7 +1683,8 @@ void Context::run() {
      if(sessionMenu.open())sessionMenu.closeExternal();
      originalMainApplication.setExplicitAnimationPause(false);
      composePacket(false,input);sampleController();
-     restartInPlace1AC8E0(common_race_start50CR::callerRaceInput1A8958,0u,"host_menu_restart");
+     require50DU(restartInPlace1AC8E0(common_race_start50CR::callerRaceInput1A8958,0u,"host_menu_restart"),
+          "in-place race restart failed");
      forceSceneRender=true;continue;
     }
     if(action==platform::HostSessionMenu50IF::Result::ReturnOriginalMain||

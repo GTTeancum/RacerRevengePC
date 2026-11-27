@@ -323,7 +323,15 @@ Application::Application(std::shared_ptr<rr::game::HostMonotonicClock50ID> clock
             const char* audioRootSetting=std::getenv("RR_ORIGINAL_MAIN_AUDIO_ROOT");
             require(audioRootSetting && *audioRootSetting,
                 "enabled Main audio requires explicit RR_ORIGINAL_MAIN_AUDIO_ROOT pointing to AUDIO");
-            audioRoot=std::filesystem::path(audioRootSetting);
+            // The Windows player anchors cwd at the installation and supplies .\AUDIO.
+            // Retain the absolute native path before sharing it with the Garage sample cache.
+            const std::filesystem::path configuredAudio(audioRootSetting);
+            audioRoot=configuredAudio;
+            if(configuredAudio.is_relative()){
+                audioRoot=std::filesystem::current_path();
+                for(const auto& part:configuredAudio)
+                    if(part!=".")audioRoot/=part;
+            }
         }else{
             require(!std::getenv("RR_AUDIO_WAV"),"muted original Main cannot produce an audio proof recording");
         }
