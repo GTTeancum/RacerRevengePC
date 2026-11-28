@@ -1524,17 +1524,22 @@ bool VehicleWindowGl50DS::Storage::createCableGeometry() noexcept {
         for (U i = 0; i < racerArchetypeCount; ++i)
             needed = needed || racerArchetypes[i].cables.textures;
         if (!needed) return true;
-        constexpr std::size_t vertexBytes = sizeof(game::PodCableMesh50FD::vertices);
+        const auto* vendor = reinterpret_cast<const char*>(gl.getString(0x1F00)); // GL_VENDOR
+        separateCableRanges = vendor && std::strcmp(vendor, "NVIDIA Corporation") == 0;
+        const std::size_t vertexBytes = separateCableRanges ? cableStreamBytes : sizeof(game::PodCableMesh50FD::vertices);
+        const U vertexUsage = separateCableRanges ? glStreamDraw : dynamicDraw;
+        std::fprintf(stderr, "race_cable_stream vendor=%s separate_ranges=%u bytes=%zu\n",
+            vendor ? vendor : "unknown", unsigned(separateCableRanges), vertexBytes);
         constexpr std::size_t indexBytes = sizeof(game::PodCableMesh50FD::indices);
         U indices[game::maxPodCableIndexCount50FD];
         for (U i = 0; i < game::maxPodCableIndexCount50FD; ++i) indices[i] = cableIndex50DS(i);
         gl.genBuffers(1, &cableVertexBuffer);
         drawGl.bindBuffer(arrayBuffer, cableVertexBuffer);
-        gl.bufferData(arrayBuffer, static_cast<std::intptr_t>(vertexBytes), nullptr, dynamicDraw);
+        gl.bufferData(arrayBuffer, static_cast<std::intptr_t>(vertexBytes), nullptr, vertexUsage);
         if (!check("allocate fixed dynamic cable vertices")) return false;
         if (!cableVertexBuffer)
             return fail(*diagnostic, VehicleWindowError50DS::allocation, "zero cable vertex buffer");
-        if (!verifyBuffer(arrayBuffer, vertexBytes, dynamicDraw)) return false;
+        if (!verifyBuffer(arrayBuffer, vertexBytes, vertexUsage)) return false;
         gl.genBuffers(1, &cableIndexBuffer);
         drawGl.bindBuffer(arrayBuffer, cableIndexBuffer);
         gl.bufferData(arrayBuffer, static_cast<std::intptr_t>(indexBytes), indices, staticDraw);

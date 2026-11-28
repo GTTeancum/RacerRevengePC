@@ -310,6 +310,12 @@ struct VehicleWindowGl50DS::Storage {
     // the completion bookkeeping reads GPU results back. Read-backs elsewhere
     // block on their own. RR_GPU_FINISH_EACH_FRAME=1 restores the full wait.
     bool finishEachGameplayFrame = false;
+    bool separateCableRanges = false;
+    static constexpr U cableRangeVertices = game::maxPodCableVertexCount50FD;
+    static constexpr U binderFirstVertex = (1 + maxVehicleWindowOpponents50DS) * cableRangeVertices;
+    // Two four-vertex binders per racer at most.
+    static constexpr U cableStreamBytes = (binderFirstVertex + (1 + maxVehicleWindowOpponents50DS)*8) * sizeof(assets::Vertex48B);
+    static constexpr U glStreamDraw = 0x88E0;
     std::unique_ptr<float[]> frameDiffuseFog50LA;
     std::unique_ptr<game::original_racer_diffuse50LA::Workspace> diffuseWorkspace50LA;
     game::OriginalRacerDiffuseCameraSnapshot50LA frameDiffuseCamera50LA;
@@ -844,7 +850,7 @@ bool uiCoverageDisjointTraced=false;
     bool deleteNativeF8BarNames(VehicleWindowDiagnostic50DS&)noexcept;
     bool createHostHud() noexcept;
     bool drawHostHud() noexcept;
-    bool drawCables(const game::PodCableMesh50FD* cables, U textureName) noexcept;
+    bool drawCables(const game::PodCableMesh50FD* cables, U textureName, U slot) noexcept;
     bool drawGameplayBinders() noexcept;
     bool createAttachment(U& name, U format, U attachment) noexcept;
     bool ensureUiSourceReceiptLifetime(VehicleWindowDiagnostic50DS& d) noexcept;

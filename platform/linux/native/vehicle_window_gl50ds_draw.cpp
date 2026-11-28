@@ -723,7 +723,7 @@ bool VehicleWindowGl50DS::Storage::uploadDynamicWorld(U bank) noexcept {
         return true;
     }
 
-bool VehicleWindowGl50DS::Storage::drawCables(const game::PodCableMesh50FD* cables, U textureName) noexcept {
+bool VehicleWindowGl50DS::Storage::drawCables(const game::PodCableMesh50FD* cables, U textureName, U slot) noexcept {
         if (!cables) return true;
         // The source-generated mesh was preflighted before any frame GL work.
         // Same-context ordering protects this small fixed VBO across frames;
@@ -732,7 +732,8 @@ bool VehicleWindowGl50DS::Storage::drawCables(const game::PodCableMesh50FD* cabl
         drawGl.bindBuffer(arrayBuffer, cableVertexBuffer);
         const U vertexCount = cables->cableCount * game::podCableVerticesPerCable50FD;
         const U indexCount = cables->cableCount * game::podCableIndicesPerCable50FD;
-        drawGl.bufferSubData(arrayBuffer, 0, vertexCount * sizeof(cables->vertices[0]), cables->vertices);
+        const U base = separateCableRanges ? slot * cableRangeVertices : 0;
+        drawGl.bufferSubData(arrayBuffer, base * sizeof(cables->vertices[0]), vertexCount * sizeof(cables->vertices[0]), cables->vertices);
         drawGl.bindBuffer(elementBuffer, cableIndexBuffer);
         gl.useProgram(shader->program());
         gl.uniformMatrix4fv(shader->uniforms().worldViewProjection, 1, 0, matrix);
@@ -744,7 +745,7 @@ bool VehicleWindowGl50DS::Storage::drawCables(const game::PodCableMesh50FD* cabl
         gl.uniform1i(shader->uniforms().useLighting, 0); // Energy cables stay emissive.
         resetNativeGcLighting();
         if (!check("upload actual current source cable vertices and bind real texture")) return false;
-        drawGl.drawElementsBaseVertex(0x0004, indexCount, 0x1405, nullptr, 0);
+        drawGl.drawElementsBaseVertex(0x0004, indexCount, 0x1405, nullptr, base);
         if (!check("draw source cable strips after pod")) return false;
         ++diagnostic->cableDraws;
         diagnostic->cableVertices += vertexCount;
@@ -789,12 +790,18 @@ bool VehicleWindowGl50DS::Storage::drawGameplayBinders() noexcept {
         drawGl.bindVertexArray(cableVertexArray);drawGl.bindBuffer(arrayBuffer,cableVertexBuffer);
         drawGl.bindBuffer(elementBuffer,cableIndexBuffer);
         bool accepted=true;U alphaDraws=0;
+        if(separateCableRanges){
+            static_assert(sizeof(*frameGameplayBinders)==4*sizeof(assets::Vertex48B));
+            drawGl.bufferSubData(arrayBuffer,binderFirstVertex*sizeof(assets::Vertex48B),
+                frameGameplayBinderCount*sizeof(*frameGameplayBinders),frameGameplayBinders);
+        }
         for(U i=0;accepted&&i<frameGameplayBinderCount;++i){
-            drawGl.bufferSubData(arrayBuffer,0,sizeof(frameGameplayBinders[i].vertices),frameGameplayBinders[i].vertices.data());
+            const U base = separateCableRanges ? binderFirstVertex + 4*i : 0;
+            if(!separateCableRanges)drawGl.bufferSubData(arrayBuffer,0,sizeof(frameGameplayBinders[i].vertices),frameGameplayBinders[i].vertices.data());
             // The first canonical cable segment has the SAME source quad
             // triangles0,1,2 /2,1,3; its cold36-vertex storage is ample for4.
             gl.enable(0x0BE2);gl.colorMask(1,1,1,0);gl.uniform1i(trackEffectModeUniform,3);
-            drawGl.drawElementsBaseVertex(0x0004,6,0x1405,nullptr,0);
+            drawGl.drawElementsBaseVertex(0x0004,6,0x1405,nullptr,base);
             accepted=check("draw original gameplay Binder RGB quad");
             if(accepted){
                 ++diagnostic->gameplayBinderDraws;
@@ -803,7 +810,7 @@ bool VehicleWindowGl50DS::Storage::drawGameplayBinders() noexcept {
                 // store after this quad preserves source ordering. Depth is
                 // unchanged: both passes use LEQUAL with writes disabled.
                 gl.disable(0x0BE2);gl.colorMask(0,0,0,1);gl.uniform1i(trackEffectModeUniform,4);
-                drawGl.drawElementsBaseVertex(0x0004,6,0x1405,nullptr,0);
+                drawGl.drawElementsBaseVertex(0x0004,6,0x1405,nullptr,base);
                 accepted=check("store original gameplay Binder source alpha");
                 if(accepted)++alphaDraws;
             }
@@ -2310,12 +2317,18 @@ bool VehicleWindowGl50DS::Storage::commit(void* context, std::uint8_t bank) noex
         // the line is printed after them (native_pod_extra_pass).
         // Cable/HUD failure still aborts the unpublished combined frame.
         s.resetPodState();
-        if (!s.drawCables(s.frameCables, s.cableTextureName)) return false;
+        // Previous draws can retain the old store. This view writes each range once.
+        if (s.separateCableRanges) {
+            s.drawGl.bindBuffer(arrayBuffer,s.cableVertexBuffer);
+            s.gl.bufferData(arrayBuffer,cableStreamBytes,nullptr,glStreamDraw);
+            if (!s.check("renew race cable stream")) return false;
+        }
+        if (!s.drawCables(s.frameCables, s.cableTextureName, 0)) return false;
         for (U i = 0; i < s.frameOpponentCount; ++i) {
             s.diagnostic->opponentIndex = i;
             if (s.frameOpponentHidden[i]) continue;
             if (!s.drawCables(s.frameOpponentCables[i],
-                s.racerView(s.frameOpponentArchetypes[i]).cableTextureName)) return false;
+                s.racerView(s.frameOpponentArchetypes[i]).cableTextureName, i + 1)) return false;
         }
         s.diagnostic->opponentIndex = maxVehicleWindowOpponents50DS;
         s.traceRendererStage("cables",stageStart);
