@@ -26,7 +26,7 @@ enum class Result {ok,missing,invalid,ioError,unavailable,durabilityUnknown};
 using Bytes=std::vector<std::uint8_t>;
 #ifdef _WIN32
 // Unicode environment access, including explicitly empty overrides. No fallback
-// to the executable directory (which can be read-only or shared across users).
+// to another directory when an override explicitly disables persistence.
 inline std::wstring environment(const wchar_t* name,bool& present) {
     ::SetLastError(ERROR_SUCCESS);
     const DWORD count=::GetEnvironmentVariableW(name,nullptr,0);
@@ -38,21 +38,6 @@ inline std::wstring environment(const wchar_t* name,bool& present) {
     value.resize(copied);return value;
 }
 #endif
-inline std::filesystem::path defaultDirectory() {
-#ifdef _WIN32
-    bool present=false;auto value=environment(L"RR_NATIVE_SAVE_DIR",present);
-    if(present)return std::filesystem::path(value);
-    value=environment(L"LOCALAPPDATA",present);
-    if(present&&!value.empty()&&std::filesystem::path(value).is_absolute())
-        return std::filesystem::path(value)/L"RacerRevengePC"/L"Saves";
-    return {};
-#else
-    if(const auto* p=std::getenv("RR_NATIVE_SAVE_DIR"))return *p?std::filesystem::path(p):std::filesystem::path{};
-    if(const auto* p=std::getenv("XDG_DATA_HOME"))if(*p&&std::filesystem::path(p).is_absolute())return std::filesystem::path(p)/"racer-revenge";
-    if(const auto* p=std::getenv("HOME"))if(*p)return std::filesystem::path(p)/".local/share/racer-revenge";
-    return {};
-#endif
-}
 #ifndef _WIN32
 struct Fd {int value=-1;explicit Fd(int v):value(v){} ~Fd(){if(value>=0)::close(value);} Fd(const Fd&)=delete;Fd& operator=(const Fd&)=delete;};
 inline Result readFile(const std::filesystem::path& path,Bytes& out) noexcept {
@@ -222,6 +207,66 @@ private:
 #endif
     bool held_=false;
 };
+inline std::filesystem::path legacyDirectory() {
+#ifdef _WIN32
+    bool present=false;
+    auto root=std::filesystem::path(environment(L"LOCALAPPDATA",present));
+    return root.is_absolute()?root/L"RacerRevengePC"/L"Saves":std::filesystem::path{};
+#else
+    if(const auto* xdg=std::getenv("XDG_DATA_HOME"))
+        if(std::filesystem::path(xdg).is_absolute())return std::filesystem::path(xdg)/"racer-revenge";
+    if(const auto* home=std::getenv("HOME"))
+        if(std::filesystem::path(home).is_absolute())return std::filesystem::path(home)/".local/share/racer-revenge";
+    return {};
+#endif
+}
+inline std::filesystem::path defaultDirectory() {
+    namespace fs=std::filesystem;
+    std::error_code ec;
+#ifdef _WIN32
+    bool present=false;
+    auto overridePath=environment(L"RR_NATIVE_SAVE_DIR",present);
+    if(present)return fs::path(overridePath);
+    std::wstring filename(32768,L'\0');
+    const auto size=::GetModuleFileNameW(nullptr,filename.data(),static_cast<DWORD>(filename.size()));
+    if(!size||size>=filename.size())return {};
+    filename.resize(size);
+    const fs::path executable(filename);
+    const auto pid=::GetCurrentProcessId();
+#else
+    if(const auto* path=std::getenv("RR_NATIVE_SAVE_DIR"))return fs::path(path);
+    const auto executable=fs::read_symlink("/proc/self/exe",ec);
+    if(ec||!executable.is_absolute())return {};
+    const auto pid=::getpid();
+#endif
+    const auto saves=executable.parent_path()/"Saves";
+    if(fs::exists(saves,ec))return saves;
+    if(ec)return {};
+    const auto old=legacyDirectory();
+    if(old.empty()||!fs::exists(old,ec))return ec?fs::path{}:saves;
+    // Publish the entire legacy set together. A second launch can use the
+    // winner's directory. Existing portable saves always take precedence.
+    static std::atomic<unsigned> sequence{0};
+    fs::path staging;
+    do {
+        staging=saves.parent_path()/(".saves-import-"+std::to_string(pid)+"-"+std::to_string(sequence++));
+        if(fs::create_directory(staging,ec))break;
+        if(ec)return {};
+    } while(true);
+    struct Cleanup {
+        fs::path dir;
+        ~Cleanup(){std::error_code ignored;fs::remove_all(dir,ignored);}
+    } cleanup{staging};
+    for(const char* name:{"progress-v1.bin","settings-v1.bin","dlc-progress-v1.json","dlc-progress-v1.bad.json"}){
+        Bytes bytes;
+        const auto status=readFile(old/name,bytes);
+        if(status==Result::missing)continue;
+        if(status!=Result::ok||writeFile(staging/name,bytes)!=Result::ok)return {};
+    }
+    fs::rename(staging,saves,ec);
+    if(ec&&!fs::is_directory(saves,ec))return {};
+    return saves;
+}
 // Stable little-endian field encoding, no object padding or pointers.
 inline void put32(Bytes& b,std::uint32_t n){for(unsigned i=0;i<4;++i)b.push_back(static_cast<std::uint8_t>(n>>(8*i)));}
 inline std::uint32_t checksum(const Bytes& b,std::size_t begin=0)noexcept{

@@ -11,26 +11,11 @@ The beta keeps two separate native user-data files:
 
 These are versioned native beta files, not original PlayStation 2 memory-card images. The beta does not write over an imported original-card file. Saving a split-screen preference does not create a supported two-player race mode.
 
-## Windows save location
+## Save location
 
-The Windows implementation chooses its user-data directory in this order:
+The game uses `Saves` beside the running executable on Windows and Linux, including when launched from a different working directory. Keep the installation writable. The launcher's video and binding file, `RacerRevengePC.ini`, stays beside the executable.
 
-1. `RR_NATIVE_SAVE_DIR`, if explicitly present. A deliberately empty override selects no directory.
-2. An absolute `LOCALAPPDATA`, followed by `RacerRevengePC/Saves`.
-
-Normal packaged launchers clear inherited `RR_` overrides, including `RR_NATIVE_SAVE_DIR`, so their default is `%LOCALAPPDATA%\RacerRevengePC\Saves`. `progress-v1.bin` and `settings-v1.bin` are stored there, not beside the EXE or inside the original disc assets. There is no executable-directory fallback when the per-user location is unavailable. Retained in-memory state is not evidence of a successful durable write; check the displayed persistence result.
-
-Native Windows file operations and failure handling are implemented but not runtime-verified on Windows. Back up native save files separately. Do not include them or original game assets in routine diagnostic uploads.
-
-## Linux save location
-
-The Linux implementation chooses its user-data directory in this order:
-
-1. `RR_NATIVE_SAVE_DIR`, when set to a nonempty path.
-2. An absolute `XDG_DATA_HOME`, followed by `racer-revenge`.
-3. `HOME`, followed by `.local/share/racer-revenge`.
-
-An explicitly empty `RR_NATIVE_SAVE_DIR` disables selection of a save directory. If no usable directory is available, the application retains its current session but cannot claim persistence. Linux uses its POSIX file backend; Windows uses the separate native Windows backend described above.
+When the folder is absent, the game imports existing progress and settings from the previous per-user location. Windows used `%LOCALAPPDATA%\RacerRevengePC\Saves`. Linux used `$XDG_DATA_HOME/racer-revenge` or `$HOME/.local/share/racer-revenge`. Existing portable saves take priority, and the old files are retained. For testing, an explicit `RR_NATIVE_SAVE_DIR` still selects that directory, and an empty override disables persistence.
 
 ## Game Options and Controls
 
@@ -90,4 +75,4 @@ The race impact-feedback path now consumes the committed Game Options vibration 
 
 Windows no-argument EXE launch appends all startup, stdout/stderr, menu/load diagnostics and normal exit status to one `RacerRevenge.log` in the executable/original-game folder. UTC session boundaries distinguish runs without deleting earlier log data. Competing writers are rejected while the game owns the file. If the game root is unwritable, startup reports a visible error instead of silently changing the log location. No sidecar logs or per-run folders are created by this entry. Normal `--assets` entry and optional launchers use that same single log beside the EXE. Other explicit diagnostic modes retain caller-owned output behavior.
 
-This log is separate from native user saves at `%LOCALAPPDATA%\RacerRevengePC\Saves`. Close the game, review `RacerRevenge.log`, and attach that file when returning diagnostics. It may contain local paths, device/driver details and game selections from multiple sessions. Do not include save files or original game assets. No automatic upload or telemetry is enabled. Original disc assets and imported original memory-card files remain unchanged. Abrupt termination or pre-main Windows DLL loading failures may leave no final session marker, or no new log session.
+This log is separate from native user saves in the game's `Saves` folder. Close the game, review `RacerRevenge.log`, and attach that file when returning diagnostics. It may contain local paths, device/driver details and game selections from multiple sessions. Do not include save files or original game assets. No automatic upload or telemetry is enabled. Original disc assets and imported original memory-card files remain unchanged. Abrupt termination or pre-main Windows DLL loading failures may leave no final session marker, or no new log session.

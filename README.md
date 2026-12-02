@@ -13,6 +13,8 @@ Use a graphics driver that provides desktop OpenGL 4.0 or newer. Stock courses s
 
 **Pugwis** is ready to select on the rider screen after either installation. Setup also keeps an editable copy in `Templates/demolition-pugwis`.
 
+The next build keeps career progress, in-game settings and DLC progress in **Saves** beside the game executable. On its first run in a folder without **Saves**, it copies existing 0.9.2 saves from `%LOCALAPPDATA%\RacerRevengePC\Saves`. Copy the whole **Saves** folder when moving your installation.
+
 You can launch **RacerRevengePC.exe** directly after setup. Open the installed launcher to change settings. Saved changes take effect the next time the game starts. To change which ROMs you import, run a freshly extracted launcher and choose a new destination.
 
 [Watch the 32-second release trailer](https://github.com/GTTeancum/RacerRevengePC/releases/download/v0.9.0/RacerRevengePC-0.9.0-Release-Trailer.mp4)
